@@ -1,0 +1,1404 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ALPINE MOTION - 3D 모션 컨트롤 스키 게임</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js r128 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- PeerJS 1.5.4 (WebRTC P2P 통신) -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <!-- QRCode.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- Google Fonts: Inter & Noto Sans KR -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800;900&family=Noto+Sans+KR:wght@400;600;700;900&display=swap" rel="stylesheet">
+
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Noto Sans KR', 'Inter', sans-serif;
+      background-color: #0b132b;
+      color: #ffffff;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* 3D 캔버스 */
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* 글래스모피즘 패널 */
+    .glass {
+      background: rgba(15, 23, 42, 0.58);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+    }
+
+    .glass-light {
+      background: rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+    }
+
+    /* 컨트롤러 풀스크린 터치 방지 */
+    #controller-view {
+      touch-action: none;
+      overscroll-behavior: none;
+    }
+
+    /* 트릭 배지 팝 애니메이션 */
+    @keyframes popIn {
+      0% { transform: scale(0.75); opacity: 0; }
+      70% { transform: scale(1.06); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .trick-pop {
+      animation: popIn 0.2s ease-out forwards;
+    }
+
+    /* 버튼 스타일 */
+    .alpine-btn {
+      transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.15s ease;
+    }
+    .alpine-btn:active {
+      transform: scale(0.95);
+    }
+
+    /* QR 코드 컨테이너 배경 */
+    #qr-container img, #qr-container canvas {
+      margin: 0 auto;
+      border-radius: 10px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ===================================================================== -->
+  <!-- 1. PC 메인 3D 스키 게임 화면                                           -->
+  <!-- ===================================================================== -->
+  <div id="pc-view" class="relative w-full h-full hidden">
+    <!-- Three.js 렌더링 캔버스 -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- 상단 좌측: 로고 & 컨트롤러 미리보기 전환 버튼 -->
+    <div class="fixed top-4 left-4 z-20 flex flex-wrap items-center gap-2">
+      <div class="glass px-4 py-2 rounded-2xl flex items-center gap-2">
+        <span class="text-xl">⛷️</span>
+        <div>
+          <div class="text-xs font-black tracking-widest text-sky-300 leading-none">ALPINE MOTION</div>
+          <div class="text-[11px] text-slate-300 font-medium">3D 모션 스키</div>
+        </div>
+      </div>
+
+      <button id="btn-preview-controller" class="alpine-btn glass hover:bg-sky-500/30 text-xs font-bold px-3.5 py-2.5 rounded-2xl text-sky-200 flex items-center gap-1.5 cursor-pointer">
+        <span>📱</span>
+        <span>스마트폰 컨트롤러 미리보기</span>
+      </button>
+    </div>
+
+    <!-- 상단 중앙: 순위 / 구간 알림 / 속도 / 점수 HUD -->
+    <div class="fixed top-4 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 pointer-events-none w-[90%] max-w-md">
+      <!-- 순위 + 속도 + 점수 바 -->
+      <div class="flex items-center gap-2">
+        <div class="glass px-5 py-1.5 rounded-full flex items-baseline gap-1 border border-amber-300/40">
+          <span id="hud-rank" class="text-2xl font-black text-amber-300">1위</span>
+          <span class="text-xs font-bold text-slate-300">/ 7</span>
+        </div>
+
+        <div class="glass px-4 py-1.5 rounded-full flex items-baseline gap-1">
+          <span id="hud-speed" class="text-xl font-extrabold text-white">0</span>
+          <span class="text-[11px] font-semibold text-sky-300">km/h</span>
+        </div>
+
+        <div class="glass px-4 py-1.5 rounded-full flex items-baseline gap-1">
+          <span class="text-[11px] font-semibold text-emerald-300">점수</span>
+          <span id="hud-score" class="text-xl font-extrabold text-white">0</span>
+        </div>
+      </div>
+
+      <!-- 진행률 바 -->
+      <div class="w-56 h-1.5 bg-slate-900/60 rounded-full overflow-hidden border border-white/15">
+        <div id="hud-progress" class="h-full bg-gradient-to-r from-sky-400 to-emerald-400 w-0 transition-all duration-100"></div>
+      </div>
+
+      <!-- 구간 알림 배지 (예: 크레바스 경고) -->
+      <div id="hud-zone-banner" class="hidden flex-col items-center text-center mt-1 transition-all duration-300">
+        <div id="hud-zone-title" class="px-5 py-1 rounded-full bg-rose-600/90 border border-rose-300/50 text-sm font-black tracking-wide shadow-lg">
+          크레바스 구간!
+        </div>
+        <div id="hud-zone-sub" class="mt-1 text-xs font-semibold text-white drop-shadow bg-slate-900/50 px-3 py-0.5 rounded-full">
+          점프대에서 뛰어넘으세요! 점프 누르면 더 멀리
+        </div>
+      </div>
+    </div>
+
+    <!-- 상단 우측: 스마트폰 연결 플로팅 패널 (접기/펼치기) -->
+    <div class="fixed top-4 right-4 z-30 flex flex-col items-end">
+      <button id="btn-toggle-qr" class="alpine-btn glass px-4 py-2.5 rounded-2xl flex items-center gap-2 text-xs font-bold cursor-pointer hover:bg-white/10">
+        <span id="pc-conn-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+        <span id="pc-conn-text">스마트폰 연결 (대기 중)</span>
+        <span id="qr-toggle-arrow" class="text-slate-300 ml-1">▼</span>
+      </button>
+
+      <div id="qr-panel" class="glass mt-2 w-72 sm:w-80 rounded-3xl p-4 flex flex-col gap-3 transition-all duration-200">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-xs font-bold text-sky-300">QR코드로 컨트롤러 연결</div>
+            <div class="text-[11px] text-slate-300">폰 카메라로 스캔하면 바로 조작됩니다</div>
+          </div>
+          <div class="px-2.5 py-1 rounded-xl bg-sky-500/20 border border-sky-400/30 text-xs font-black tracking-wider text-sky-200" id="pc-room-code">
+            SKI-0000
+          </div>
+        </div>
+
+        <!-- QR 코드 영역 -->
+        <div class="bg-white p-3 rounded-2xl flex items-center justify-center shadow-inner">
+          <div id="qr-container" class="w-40 h-40 flex items-center justify-center text-slate-500 text-xs">
+            QR 생성 중...
+          </div>
+        </div>
+
+        <!-- 링크 복사 버튼 -->
+        <div class="flex gap-2">
+          <button id="btn-copy-link" class="alpine-btn flex-1 bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs py-2.5 rounded-xl cursor-pointer shadow">
+            🔗 컨트롤러 링크 복사
+          </button>
+        </div>
+
+        <!-- 실시간 수신 기울기 미니 게이지 (연결 시 표시) -->
+        <div id="pc-telemetry-box" class="bg-slate-900/70 rounded-2xl p-3 border border-white/10">
+          <div class="flex justify-between text-[11px] font-semibold text-slate-300 mb-1.5">
+            <span>실시간 컨트롤러 입력</span>
+            <span id="pc-input-source" class="text-sky-300">키보드 모드</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-[11px]">
+            <div>
+              <div class="flex justify-between text-slate-400 mb-1">
+                <span>좌우 기울기</span>
+                <span id="mini-steer-val" class="text-white font-bold">0%</span>
+              </div>
+              <div class="h-2 bg-slate-800 rounded-full overflow-hidden relative">
+                <div class="absolute left-1/2 top-0 bottom-0 w-0.5 bg-white/30"></div>
+                <div id="mini-steer-bar" class="h-full bg-sky-400 transition-all duration-75" style="width: 50%; margin-left: 25%;"></div>
+              </div>
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-400 mb-1">
+                <span>앞뒤 가속</span>
+                <span id="mini-pitch-val" class="text-white font-bold">0%</span>
+              </div>
+              <div class="h-2 bg-slate-800 rounded-full overflow-hidden relative">
+                <div class="absolute left-1/2 top-0 bottom-0 w-0.5 bg-white/30"></div>
+                <div id="mini-pitch-bar" class="h-full bg-emerald-400 transition-all duration-75" style="width: 50%; margin-left: 25%;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- file:// 또는 iframe 환경 안내 -->
+        <div id="https-warning" class="hidden text-[11px] leading-relaxed bg-amber-500/15 border border-amber-400/40 text-amber-200 rounded-xl p-2.5">
+          ⚠️ <b>스마트폰 센서 안내:</b> 현재 로컬(file://) 또는 미리보기 환경입니다. 스마트폰 모션 센서를 쓰려면 이 HTML 파일을 <b>Netlify Drop</b>이나 <b>GitHub Pages</b> 같은 <b>HTTPS 주소</b>에 올려서 열어주세요!
+        </div>
+      </div>
+    </div>
+
+    <!-- 하단 중앙: 실시간 공중 트릭 배지 & 조작 가이드 -->
+    <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2.5 pointer-events-none w-[95%] max-w-2xl">
+      <!-- 공중 트릭 실시간 배지들 -->
+      <div id="trick-badges" class="flex flex-wrap items-center justify-center gap-2 min-h-[36px]">
+        <div id="badge-spin" class="hidden trick-pop px-3.5 py-1.5 rounded-full bg-slate-900/80 border border-sky-400/50 text-xs font-black text-sky-300 shadow-lg">
+          ↻ 회전 0°
+        </div>
+        <div id="badge-flip" class="hidden trick-pop px-3.5 py-1.5 rounded-full bg-slate-900/80 border border-purple-400/50 text-xs font-black text-purple-300 shadow-lg">
+          🔄 앞플립 0%
+        </div>
+        <div id="badge-grab" class="hidden trick-pop px-3.5 py-1.5 rounded-full bg-amber-500/90 border border-amber-200/70 text-xs font-black text-slate-950 shadow-lg">
+          ✋ 그랩 0.0초
+        </div>
+      </div>
+
+      <!-- 트릭 성공 토스트 -->
+      <div id="trick-toast" class="hidden text-lg font-black text-amber-300 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+        +500 점! 퍼펙트 착지!
+      </div>
+
+      <!-- 조작 가이드 바 -->
+      <div class="glass px-4 py-2 rounded-full text-[11px] sm:text-xs font-semibold text-slate-200 flex flex-wrap justify-center gap-x-3 gap-y-1">
+        <span><b class="text-sky-300">←→</b> 방향 / 공중회전</span>
+        <span class="text-slate-500">|</span>
+        <span><b class="text-emerald-300">↑↓</b> 가속·브레이크 / 공중플립</span>
+        <span class="text-slate-500">|</span>
+        <span><b class="text-amber-300">Space</b> 점프 · 공중 그랩(꾹)</span>
+      </div>
+    </div>
+
+    <!-- 결과 / 게임오버 오버레이 -->
+    <div id="result-overlay" class="hidden fixed inset-0 z-40 bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4">
+      <div class="glass max-w-md w-full rounded-3xl p-6 sm:p-8 text-center flex flex-col items-center gap-5 border border-white/25">
+        <div id="result-icon" class="text-5xl">🏆</div>
+        <div>
+          <h2 id="result-title" class="text-2xl sm:text-3xl font-black text-white">코스 완주!</h2>
+          <p id="result-subtitle" class="text-sm text-slate-300 mt-1">환상적인 알파인 라이딩이었습니다.</p>
+        </div>
+
+        <div class="grid grid-cols-3 gap-3 w-full">
+          <div class="bg-slate-900/70 rounded-2xl p-3 border border-white/10">
+            <div class="text-[11px] text-slate-400 font-semibold">최종 순위</div>
+            <div id="res-rank" class="text-xl font-black text-amber-300 mt-1">1위</div>
+          </div>
+          <div class="bg-slate-900/70 rounded-2xl p-3 border border-white/10">
+            <div class="text-[11px] text-slate-400 font-semibold">트릭 점수</div>
+            <div id="res-score" class="text-xl font-black text-emerald-300 mt-1">1,250</div>
+          </div>
+          <div class="bg-slate-900/70 rounded-2xl p-3 border border-white/10">
+            <div class="text-[11px] text-slate-400 font-semibold">최고 속도</div>
+            <div id="res-maxspeed" class="text-xl font-black text-sky-300 mt-1">112</div>
+          </div>
+        </div>
+
+        <button id="btn-restart-pc" class="alpine-btn w-full py-3.5 rounded-2xl bg-gradient-to-r from-sky-400 to-emerald-400 text-slate-950 font-black text-base shadow-lg cursor-pointer">
+          🔄 다시 달리기
+        </button>
+        <div class="text-xs text-slate-400">스마트폰 컨트롤러의 '다시 하기' 버튼으로도 재시작할 수 있습니다.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 2. 스마트폰 모션 컨트롤러 화면 (?room=ROOM_ID 또는 미리보기 모드)       -->
+  <!-- ===================================================================== -->
+  <div id="controller-view" class="hidden fixed inset-0 bg-slate-950 text-white flex flex-col justify-between p-4 sm:p-6 overflow-hidden">
+    <!-- 상단 바: 연결 상태 및 방 번호 -->
+    <div class="flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <button id="btn-back-pc" class="hidden alpine-btn bg-slate-800 border border-slate-700 px-3 py-2 rounded-xl text-xs font-bold text-sky-300">
+          ← PC 게임으로
+        </button>
+        <div>
+          <div class="text-xs font-black tracking-widest text-sky-400">ALPINE CONTROLLER</div>
+          <div class="flex items-center gap-1.5 mt-0.5">
+            <span id="ctrl-conn-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+            <span id="ctrl-conn-status" class="text-xs font-semibold text-slate-300">연결 준비 중</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 방 번호 직접 입력 / 표시 -->
+      <div class="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5">
+        <input id="ctrl-room-input" type="text" placeholder="SKI-1234" class="bg-transparent text-xs font-black text-sky-300 w-20 uppercase outline-none text-center" />
+        <button id="btn-ctrl-reconnect" class="alpine-btn bg-sky-500/20 text-sky-300 text-[11px] font-bold px-2 py-1 rounded-lg">
+          연결
+        </button>
+      </div>
+    </div>
+
+    <!-- 중앙: 센서 권한 요청 카드 또는 실시간 수평계 시각화 -->
+    <div class="flex-1 flex flex-col items-center justify-center my-3 relative">
+      <!-- 권한/시작 전 오버레이 -->
+      <div id="ctrl-start-card" class="w-full max-w-sm bg-slate-900/90 border border-slate-700 rounded-3xl p-6 text-center flex flex-col items-center gap-4 shadow-2xl z-10">
+        <div class="w-16 h-16 rounded-2xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-3xl">
+          📱
+        </div>
+        <div>
+          <h2 class="text-xl font-black text-white">모션 컨트롤러 시작</h2>
+          <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
+            폰을 손에 쥐고 <b>좌우로 기울여 방향 전환</b>,<br>
+            <b>앞뒤로 기울여 가속/플립</b>, <b>위로 탁 들어올려 점프</b>하세요!
+          </p>
+        </div>
+        <button id="btn-enable-sensors" class="alpine-btn w-full py-4 rounded-2xl bg-gradient-to-r from-sky-400 to-indigo-500 text-slate-950 font-black text-base shadow-lg">
+          🚀 센서 허용 및 연결 시작
+        </button>
+        <button id="btn-use-touch-fallback" class="text-xs text-slate-400 underline py-1">
+          센서 없는 기기(PC 미리보기)로 터치 조이스틱 쓰기
+        </button>
+      </div>
+
+      <!-- 활성화된 컨트롤러 시각화 영역 -->
+      <div id="ctrl-active-ui" class="hidden w-full max-w-sm flex flex-col items-center gap-4">
+        <!-- 수평계 / 스키 보드 기울기 인디케이터 -->
+        <div id="touch-pad-area" class="relative w-56 h-56 rounded-full bg-slate-900 border-2 border-slate-700 flex items-center justify-center shadow-inner overflow-hidden">
+          <!-- 십자선 -->
+          <div class="absolute inset-x-0 top-1/2 h-px bg-slate-700/80"></div>
+          <div class="absolute inset-y-0 left-1/2 w-px bg-slate-700/80"></div>
+          <!-- 데드존 원 -->
+          <div class="absolute w-14 h-14 rounded-full border border-dashed border-slate-600"></div>
+
+          <!-- 기울어지는 보드 그래픽 -->
+          <div id="ctrl-board-visual" class="w-32 h-5 rounded-full bg-gradient-to-r from-sky-400 via-white to-sky-400 shadow-[0_0_20px_rgba(56,189,248,0.6)] transition-transform duration-75 flex items-center justify-center">
+            <div class="w-2 h-2 rounded-full bg-slate-950"></div>
+          </div>
+
+          <!-- 실시간 조이스틱 점 -->
+          <div id="ctrl-dot" class="absolute w-5 h-5 rounded-full bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.9)] pointer-events-none"></div>
+
+          <div id="ctrl-mode-badge" class="absolute bottom-3 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-slate-800 text-sky-300 border border-slate-700">
+            자이로 센서 활성
+          </div>
+        </div>
+
+        <!-- 수치 표시 + 영점 조절 + 재시작 버튼 -->
+        <div class="flex items-center gap-2 w-full justify-center">
+          <button id="btn-calibrate" class="alpine-btn flex-1 py-3 rounded-2xl bg-slate-800 border border-slate-700 text-xs font-bold text-amber-300">
+            🎯 영점 재설정
+          </button>
+          <button id="btn-ctrl-restart" class="alpine-btn py-3 px-4 rounded-2xl bg-slate-800 border border-slate-700 text-xs font-bold text-emerald-300">
+            🔄 다시 하기
+          </button>
+        </div>
+
+        <div class="text-[11px] text-slate-400 text-center">
+          좌우: <b id="ctrl-val-steer" class="text-white">0.00</b> · 앞뒤: <b id="ctrl-val-pitch" class="text-white">0.00</b>
+        </div>
+      </div>
+    </div>
+
+    <!-- 하단: 큼직한 엄지 터치 영역 2개 (점프 / 그랩) -->
+    <div class="grid grid-cols-2 gap-3 w-full max-w-md mx-auto pb-1">
+      <button id="btn-ctrl-jump" class="alpine-btn h-28 rounded-3xl bg-gradient-to-b from-sky-500 to-sky-600 border-2 border-sky-300/50 shadow-lg flex flex-col items-center justify-center gap-1 active:brightness-125">
+        <span class="text-2xl">⬆️</span>
+        <span class="text-base font-black text-white">점프 (탭)</span>
+        <span class="text-[10px] text-sky-100 font-medium">또는 폰 위로 흔들기</span>
+      </button>
+
+      <button id="btn-ctrl-grab" class="alpine-btn h-28 rounded-3xl bg-gradient-to-b from-amber-400 to-orange-500 border-2 border-amber-200/60 shadow-lg flex flex-col items-center justify-center gap-1 active:brightness-125">
+        <span class="text-2xl">✋</span>
+        <span class="text-base font-black text-slate-950">그랩 (꾹)</span>
+        <span class="text-[10px] text-slate-900 font-bold">공중에서 누르기</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- 공통 알림 토스트 (alert 대체) -->
+  <div id="toast-msg" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 hidden px-5 py-2.5 rounded-full bg-slate-900/95 border border-sky-400/50 text-xs font-bold text-white shadow-2xl">
+    메시지
+  </div>
+
+  <script>
+    // =========================================================================
+    // 공통 유틸리티 및 상태 관리
+    // =========================================================================
+    const urlParams = new URLSearchParams(window.location.search);
+    const paramRoom = urlParams.get('room');
+    const isControllerMode = Boolean(paramRoom);
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast-msg');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+    }
+
+    function copyTextFallback(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('링크가 클립보드에 복사되었습니다!');
+      } catch (e) {
+        showToast('복사에 실패했습니다. URL을 직접 복사해 주세요.');
+      }
+      document.body.removeChild(ta);
+    }
+
+    // =========================================================================
+    // 전역 입력 상태 (키보드 + 스마트폰 모션 통합)
+    // =========================================================================
+    const inputState = {
+      steer: 0,       // -1 (좌) ~ +1 (우)
+      pitch: 0,       // -1 (브레이크/뒤플립) ~ +1 (가속/앞플립)
+      jump: false,    // 점프 트리거
+      grab: false,    // 공중 그랩 홀드
+      source: 'keyboard'
+    };
+
+    const keys = {};
+    window.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (!e.repeat) inputState.jump = true;
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      keys[e.code] = false;
+    });
+
+    // =========================================================================
+    // 1. PC 호스트 PeerJS & QR 코드 관리
+    // =========================================================================
+    let pcPeer = null;
+    let pcConn = null;
+    let currentRoomId = 'SKI-' + Math.floor(1000 + Math.random() * 9000);
+    let phoneConnected = false;
+    let phoneInput = { steer: 0, pitch: 0, jump: false, grab: false };
+
+    function initPCHost() {
+      document.getElementById('pc-room-code').textContent = currentRoomId;
+
+      // HTTPS / iframe 환경 체크 안내
+      const isLocalOrIframe = (window.location.protocol === 'file:' || window.self !== window.top);
+      if (isLocalOrIframe) {
+        document.getElementById('https-warning').classList.remove('hidden');
+      }
+
+      // 컨트롤러 접속 URL 생성
+      const baseUrl = window.location.href.split('?')[0];
+      const controllerUrl = `${baseUrl}?room=${currentRoomId}`;
+
+      // QR 코드 생성
+      const qrBox = document.getElementById('qr-container');
+      qrBox.innerHTML = '';
+      try {
+        new QRCode(qrBox, {
+          text: controllerUrl,
+          width: 152,
+          height: 152,
+          colorDark: '#0f172a',
+          colorLight: '#ffffff',
+          correctLevel: QRCode.CorrectLevel.M
+        });
+      } catch (e) {
+        qrBox.textContent = 'QR 생성 오류';
+      }
+
+      // 링크 복사 버튼
+      document.getElementById('btn-copy-link').addEventListener('click', () => {
+        copyTextFallback(controllerUrl);
+      });
+
+      // QR 패널 접기/펼치기
+      const qrPanel = document.getElementById('qr-panel');
+      const qrArrow = document.getElementById('qr-toggle-arrow');
+      document.getElementById('btn-toggle-qr').addEventListener('click', () => {
+        const isHidden = qrPanel.classList.toggle('hidden');
+        qrArrow.textContent = isHidden ? '▲' : '▼';
+      });
+
+      // PeerJS 호스트 초기화
+      try {
+        pcPeer = new Peer(currentRoomId);
+        pcPeer.on('open', () => {
+          updatePCConnUI(false, '스마트폰 연결 (대기 중)');
+        });
+        pcPeer.on('connection', (conn) => {
+          pcConn = conn;
+          conn.on('open', () => {
+            phoneConnected = true;
+            updatePCConnUI(true, '📱 스마트폰 연결됨');
+            showToast('스마트폰 컨트롤러가 연결되었습니다!');
+            // 연결되면 QR 패널 자동 접기
+            qrPanel.classList.add('hidden');
+            qrArrow.textContent = '▲';
+          });
+          conn.on('data', (data) => {
+            if (!data || typeof data !== 'object') return;
+            phoneInput.steer = Number(data.steer) || 0;
+            phoneInput.pitch = Number(data.pitch) || 0;
+            if (data.jump) inputState.jump = true;
+            phoneInput.grab = Boolean(data.grab);
+            if (data.restart) resetGame();
+          });
+          conn.on('close', () => {
+            phoneConnected = false;
+            updatePCConnUI(false, '스마트폰 연결 끊김');
+            showToast('스마트폰 연결이 해제되었습니다.');
+          });
+        });
+        pcPeer.on('error', () => {
+          updatePCConnUI(false, '오프라인 (키보드 가능)');
+        });
+      } catch (err) {
+        updatePCConnUI(false, '오프라인 (키보드 가능)');
+      }
+    }
+
+    function updatePCConnUI(connected, label) {
+      const dot = document.getElementById('pc-conn-dot');
+      const text = document.getElementById('pc-conn-text');
+      const src = document.getElementById('pc-input-source');
+      text.textContent = label;
+      if (connected) {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+        src.textContent = '📱 스마트폰 모션';
+        src.className = 'text-emerald-300 font-bold';
+      } else {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse';
+        src.textContent = '⌨️ 키보드 모드';
+        src.className = 'text-sky-300';
+      }
+    }
+
+    // =========================================================================
+    // 2. Three.js 3D 스키 게임 엔진
+    // =========================================================================
+    let scene, camera, renderer;
+    let playerGroup, skierBody, skiBoard;
+    let snowParticles;
+    let obstacles = [];
+    let ramps = [];
+    let crevasses = [];
+    let rivals = [];
+
+    const COURSE_LENGTH = 2600;
+    const SLOPE_HALF_WIDTH = 24;
+
+    const game = {
+      running: true,
+      finished: false,
+      x: 0,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      speed: 28,
+      maxSpeed: 0,
+      score: 0,
+      isAirborne: false,
+      airTime: 0,
+      spinTotal: 0,
+      flipTotal: 0,
+      grabTime: 0,
+      currentSpin: 0,
+      currentFlip: 0,
+      toastTimer: 0
+    };
+
+    function createSkierMesh(jacketColor, isPlayer = false) {
+      const group = new THREE.Group();
+      const body = new THREE.Group();
+
+      // 스키/스노보드
+      const boardGeo = new THREE.BoxGeometry(0.65, 0.1, 2.3);
+      const boardMat = new THREE.MeshStandardMaterial({
+        color: isPlayer ? 0x0ea5e9 : 0x334155,
+        roughness: 0.3,
+        metalness: 0.2
+      });
+      const board = new THREE.Mesh(boardGeo, boardMat);
+      board.position.y = 0.08;
+      body.add(board);
+
+      // 다리
+      const legGeo = new THREE.CylinderGeometry(0.14, 0.13, 0.85, 8);
+      const legMat = new THREE.MeshStandardMaterial({ color: 0x1e293b });
+      const legL = new THREE.Mesh(legGeo, legMat);
+      legL.position.set(-0.18, 0.55, 0);
+      const legR = new THREE.Mesh(legGeo, legMat);
+      legR.position.set(0.18, 0.55, 0);
+      body.add(legL, legR);
+
+      // 상체(재킷)
+      const torsoGeo = new THREE.BoxGeometry(0.68, 0.85, 0.4);
+      const torsoMat = new THREE.MeshStandardMaterial({ color: jacketColor, roughness: 0.5 });
+      const torso = new THREE.Mesh(torsoGeo, torsoMat);
+      torso.position.y = 1.32;
+      body.add(torso);
+
+      // 머리 & 고글
+      const headGeo = new THREE.SphereGeometry(0.26, 12, 12);
+      const headMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc });
+      const head = new THREE.Mesh(headGeo, headMat);
+      head.position.y = 1.98;
+      body.add(head);
+
+      const goggleGeo = new THREE.BoxGeometry(0.38, 0.14, 0.22);
+      const goggleMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.1, metalness: 0.8 });
+      const goggle = new THREE.Mesh(goggleGeo, goggleMat);
+      goggle.position.set(0, 2.0, -0.18);
+      body.add(goggle);
+
+      group.add(body);
+      return { group, body, board };
+    }
+
+    function createPineTree(x, z, scale = 1) {
+      const tree = new THREE.Group();
+      const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.25 * scale, 0.35 * scale, 1.8 * scale, 6),
+        new THREE.MeshStandardMaterial({ color: 0x5c4033 })
+      );
+      trunk.position.y = 0.9 * scale;
+      tree.add(trunk);
+
+      const leavesMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.85 });
+      const snowCapMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.9 });
+
+      for (let i = 0; i < 3; i++) {
+        const cone = new THREE.Mesh(
+          new THREE.ConeGeometry((2.1 - i * 0.45) * scale, 2.4 * scale, 7),
+          leavesMat
+        );
+        cone.position.y = (2.4 + i * 1.4) * scale;
+        tree.add(cone);
+
+        const cap = new THREE.Mesh(
+          new THREE.ConeGeometry((1.3 - i * 0.28) * scale, 0.9 * scale, 7),
+          snowCapMat
+        );
+        cap.position.y = (3.2 + i * 1.4) * scale;
+        tree.add(cap);
+      }
+
+      tree.position.set(x, 0, z);
+      return tree;
+    }
+
+    function initThreeGame() {
+      const canvas = document.getElementById('game-canvas');
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xcbe8ff);
+      scene.fog = new THREE.FogExp2(0xdbeafe, 0.0055);
+
+      camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 450);
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+
+      // 조명
+      const hemiLight = new THREE.HemisphereLight(0xffffff, 0x93c5fd, 0.95);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight(0xfffbeb, 0.9);
+      dirLight.position.set(40, 80, 30);
+      scene.add(dirLight);
+
+      // 메인 눈 슬로프 지면
+      const groundGeo = new THREE.PlaneGeometry(SLOPE_HALF_WIDTH * 4, COURSE_LENGTH + 400, 12, 60);
+      const groundMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.9 });
+      const ground = new THREE.Mesh(groundGeo, groundMat);
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.z = -COURSE_LENGTH / 2;
+      scene.add(ground);
+
+      // 양옆 설산 벽
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.95 });
+      for (let side of [-1, 1]) {
+        for (let z = 0; z > -COURSE_LENGTH - 200; z -= 65) {
+          const h = 28 + Math.random() * 35;
+          const mtn = new THREE.Mesh(new THREE.ConeGeometry(34, h, 5), wallMat);
+          mtn.position.set(side * (SLOPE_HALF_WIDTH + 24 + Math.random() * 10), h / 2 - 2, z);
+          scene.add(mtn);
+        }
+      }
+
+      // 코스 경계 소나무 숲
+      for (let z = 10; z > -COURSE_LENGTH - 50; z -= 18) {
+        scene.add(createPineTree(-SLOPE_HALF_WIDTH - 2 - Math.random() * 6, z, 0.9 + Math.random() * 0.5));
+        scene.add(createPineTree(SLOPE_HALF_WIDTH + 2 + Math.random() * 6, z, 0.9 + Math.random() * 0.5));
+      }
+
+      // 크레바스 구간 2곳 + 직전 점프대 배치
+      const crevasseZPositions = [-750, -1650];
+      crevasseZPositions.forEach((cz) => {
+        // 점프대 (크레바스 바로 앞)
+        const rampGeo = new THREE.BoxGeometry(14, 2.4, 10);
+        const rampMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.4 });
+        const ramp = new THREE.Mesh(rampGeo, rampMat);
+        ramp.rotation.x = 0.24;
+        ramp.position.set(0, 0.7, cz + 22);
+        scene.add(ramp);
+        ramps.push({ x: 0, z: cz + 22, halfW: 7.5, halfL: 5.5, power: 22 });
+
+        // 거대한 크레바스 (어두운 균열)
+        const crevGeo = new THREE.BoxGeometry(SLOPE_HALF_WIDTH * 2.2, 0.5, 24);
+        const crevMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 1 });
+        const crev = new THREE.Mesh(crevGeo, crevMat);
+        crev.position.set(0, 0.02, cz);
+        scene.add(crev);
+        crevasses.push({ z: cz, halfL: 11.5 });
+      });
+
+      // 일반 점프대 및 장애물(바위/나무)
+      const rockMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.9 });
+      for (let z = -90; z > -COURSE_LENGTH + 80; z -= 38) {
+        // 크레바스 근처는 비워두기
+        if (crevasseZPositions.some((cz) => Math.abs(z - cz) < 48)) continue;
+
+        if (Math.random() < 0.28) {
+          // 점프대
+          const rx = (Math.random() - 0.5) * (SLOPE_HALF_WIDTH * 1.2);
+          const ramp = new THREE.Mesh(
+            new THREE.BoxGeometry(7, 1.8, 7),
+            new THREE.MeshStandardMaterial({ color: 0x7dd3fc, roughness: 0.4 })
+          );
+          ramp.rotation.x = 0.22;
+          ramp.position.set(rx, 0.5, z);
+          scene.add(ramp);
+          ramps.push({ x: rx, z, halfW: 3.8, halfL: 3.8, power: 18 });
+        } else {
+          // 바위 또는 나무 장애물
+          const ox = (Math.random() - 0.5) * (SLOPE_HALF_WIDTH * 1.6);
+          if (Math.random() < 0.5) {
+            const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.4 + Math.random() * 0.8, 0), rockMat);
+            rock.position.set(ox, 0.9, z);
+            scene.add(rock);
+            obstacles.push({ x: ox, z, radius: 1.7 });
+          } else {
+            const tree = createPineTree(ox, z, 0.85);
+            scene.add(tree);
+            obstacles.push({ x: ox, z, radius: 1.4 });
+          }
+        }
+      }
+
+      // 결승선 게이트
+      const finishGate = new THREE.Group();
+      const postMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e });
+      const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 12, 8), postMat);
+      postL.position.set(-14, 6, -COURSE_LENGTH);
+      const postR = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 12, 8), postMat);
+      postR.position.set(14, 6, -COURSE_LENGTH);
+      const banner = new THREE.Mesh(
+        new THREE.BoxGeometry(29, 2.5, 0.6),
+        new THREE.MeshStandardMaterial({ color: 0xfacc15 })
+      );
+      banner.position.set(0, 11, -COURSE_LENGTH);
+      finishGate.add(postL, postR, banner);
+      scene.add(finishGate);
+
+      // 플레이어 스키어 생성
+      const playerObj = createSkierMesh(0xef4444, true);
+      playerGroup = playerObj.group;
+      skierBody = playerObj.body;
+      skiBoard = playerObj.board;
+      scene.add(playerGroup);
+
+      // AI 라이벌 6명 생성
+      const rivalColors = [0x3b82f6, 0x10b981, 0xa855f7, 0xf97316, 0xec4899, 0xeab308];
+      rivals = rivalColors.map((color, idx) => {
+        const rObj = createSkierMesh(color, false);
+        scene.add(rObj.group);
+        return {
+          mesh: rObj.group,
+          x: (idx - 2.5) * 4.2,
+          z: -15 - idx * 8,
+          baseSpeed: 31 + Math.random() * 8,
+          phase: Math.random() * Math.PI * 2
+        };
+      });
+
+      // 눈 내리는 파티클
+      const snowCount = 700;
+      const snowGeo = new THREE.BufferGeometry();
+      const snowPos = new Float32Array(snowCount * 3);
+      for (let i = 0; i < snowCount; i++) {
+        snowPos[i * 3] = (Math.random() - 0.5) * 90;
+        snowPos[i * 3 + 1] = Math.random() * 45;
+        snowPos[i * 3 + 2] = (Math.random() - 0.5) * 120;
+      }
+      snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+      const snowMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.35, transparent: true, opacity: 0.85 });
+      snowParticles = new THREE.Points(snowGeo, snowMat);
+      scene.add(snowParticles);
+
+      window.addEventListener('resize', () => {
+        if (!renderer || !camera) return;
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+    }
+
+    function resetGame() {
+      game.running = true;
+      game.finished = false;
+      game.x = 0;
+      game.y = 0;
+      game.z = 0;
+      game.vx = 0;
+      game.vy = 0;
+      game.speed = 28;
+      game.maxSpeed = 0;
+      game.score = 0;
+      game.isAirborne = false;
+      game.airTime = 0;
+      game.spinTotal = 0;
+      game.flipTotal = 0;
+      game.grabTime = 0;
+      game.currentSpin = 0;
+      game.currentFlip = 0;
+
+      rivals.forEach((r, idx) => {
+        r.x = (idx - 2.5) * 4.2;
+        r.z = -15 - idx * 8;
+      });
+
+      document.getElementById('result-overlay').classList.add('hidden');
+      document.getElementById('badge-spin').classList.add('hidden');
+      document.getElementById('badge-flip').classList.add('hidden');
+      document.getElementById('badge-grab').classList.add('hidden');
+    }
+
+    function showResult(isFinish, reason) {
+      game.running = false;
+      game.finished = true;
+
+      // 최종 순위 계산
+      let rank = 1;
+      rivals.forEach((r) => {
+        if (r.z < game.z) rank++;
+      });
+
+      document.getElementById('result-icon').textContent = isFinish ? '🏆' : '💥';
+      document.getElementById('result-title').textContent = isFinish ? '코스 완주!' : '라이딩 중단';
+      document.getElementById('result-subtitle').textContent = reason;
+      document.getElementById('res-rank').textContent = `${rank}위 / 7`;
+      document.getElementById('res-score').textContent = Math.floor(game.score).toLocaleString();
+      document.getElementById('res-maxspeed').textContent = `${Math.round(game.maxSpeed * 2.5)} km/h`;
+      document.getElementById('result-overlay').classList.remove('hidden');
+    }
+
+    function updateInputSources() {
+      let kbSteer = 0;
+      let kbPitch = 0;
+      if (keys['ArrowLeft'] || keys['KeyA']) kbSteer -= 1;
+      if (keys['ArrowRight'] || keys['KeyD']) kbSteer += 1;
+      if (keys['ArrowUp'] || keys['KeyW']) kbPitch += 1;
+      if (keys['ArrowDown'] || keys['KeyS']) kbPitch -= 1;
+
+      if (phoneConnected) {
+        inputState.steer = Math.abs(kbSteer) > 0.1 ? kbSteer : phoneInput.steer;
+        inputState.pitch = Math.abs(kbPitch) > 0.1 ? kbPitch : phoneInput.pitch;
+        inputState.grab = Boolean(keys['Space']) || phoneInput.grab;
+      } else {
+        inputState.steer = kbSteer;
+        inputState.pitch = kbPitch;
+        inputState.grab = Boolean(keys['Space']);
+      }
+
+      // PC 미니 게이지 업데이트
+      const steerPct = Math.round(inputState.steer * 100);
+      const pitchPct = Math.round(inputState.pitch * 100);
+      document.getElementById('mini-steer-val').textContent = `${steerPct}%`;
+      document.getElementById('mini-pitch-val').textContent = `${pitchPct}%`;
+
+      const steerBar = document.getElementById('mini-steer-bar');
+      steerBar.style.width = `${Math.abs(steerPct) / 2}%`;
+      steerBar.style.marginLeft = steerPct >= 0 ? '50%' : `${50 - Math.abs(steerPct) / 2}%`;
+
+      const pitchBar = document.getElementById('mini-pitch-bar');
+      pitchBar.style.width = `${Math.abs(pitchPct) / 2}%`;
+      pitchBar.style.marginLeft = pitchPct >= 0 ? '50%' : `${50 - Math.abs(pitchPct) / 2}%`;
+    }
+
+    let lastTime = performance.now();
+    function animateGame(now) {
+      requestAnimationFrame(animateGame);
+      if (document.getElementById('pc-view').classList.contains('hidden')) return;
+
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      updateInputSources();
+
+      if (game.running) {
+        // 속도 제어 (지상일 때 앞뒤 기울기로 가속/브레이크)
+        if (!game.isAirborne) {
+          const targetSpeed = 36 + inputState.pitch * 18;
+          game.speed += (targetSpeed - game.speed) * dt * 2.5;
+          game.speed = Math.max(14, Math.min(58, game.speed));
+          if (game.speed > game.maxSpeed) game.maxSpeed = game.speed;
+
+          // 좌우 카빙 이동
+          const targetVx = inputState.steer * 22;
+          game.vx += (targetVx - game.vx) * dt * 7;
+          game.x += game.vx * dt;
+          game.x = Math.max(-SLOPE_HALF_WIDTH + 1.5, Math.min(SLOPE_HALF_WIDTH - 1.5, game.x));
+
+          // 지상 점프
+          if (inputState.jump) {
+            game.vy = 13.5;
+            game.isAirborne = true;
+            game.airTime = 0;
+            game.spinTotal = 0;
+            game.flipTotal = 0;
+            game.grabTime = 0;
+          }
+        } else {
+          // 공중 물리 및 트릭
+          game.airTime += dt;
+          game.x += game.vx * dt * 0.6;
+          game.x = Math.max(-SLOPE_HALF_WIDTH + 1.5, Math.min(SLOPE_HALF_WIDTH - 1.5, game.x));
+
+          // 공중 회전 (스핀)
+          const spinDelta = -inputState.steer * 360 * dt;
+          game.spinTotal += Math.abs(spinDelta);
+          game.currentSpin += THREE.MathUtils.degToRad(spinDelta);
+
+          // 공중 플립
+          const flipDelta = inputState.pitch * 300 * dt;
+          game.flipTotal += Math.abs(flipDelta);
+          game.currentFlip += THREE.MathUtils.degToRad(flipDelta);
+
+          // 공중 그랩
+          if (inputState.grab) {
+            game.grabTime += dt;
+          }
+        }
+        inputState.jump = false;
+
+        // 전진
+        game.z -= game.speed * dt;
+
+        // 중력 및 착지
+        if (game.isAirborne) {
+          game.vy -= 28 * dt;
+          game.y += game.vy * dt;
+          if (game.y <= 0) {
+            game.y = 0;
+            game.vy = 0;
+            game.isAirborne = false;
+
+            // 착지 시 트릭 점수 정산
+            const trickPts = Math.round(game.spinTotal * 1.2 + game.flipTotal * 1.5 + game.grabTime * 400);
+            if (trickPts > 60) {
+              game.score += trickPts;
+              const toast = document.getElementById('trick-toast');
+              toast.textContent = `+${trickPts}점! 멋진 공중 트릭!`;
+              toast.classList.remove('hidden');
+              clearTimeout(game.toastTimer);
+              game.toastTimer = setTimeout(() => toast.classList.add('hidden'), 1500);
+            }
+
+            game.currentSpin = 0;
+            game.currentFlip = 0;
+            document.getElementById('badge-spin').classList.add('hidden');
+            document.getElementById('badge-flip').classList.add('hidden');
+            document.getElementById('badge-grab').classList.add('hidden');
+          }
+        }
+
+        // 점프대(램프) 충돌 체크
+        if (!game.isAirborne) {
+          for (const r of ramps) {
+            if (Math.abs(game.x - r.x) < r.halfW && Math.abs(game.z - r.z) < r.halfL) {
+              game.vy = r.power + (inputState.grab ? 4 : 0);
+              game.isAirborne = true;
+              game.airTime = 0;
+              game.spinTotal = 0;
+              game.flipTotal = 0;
+              game.grabTime = 0;
+              break;
+            }
+          }
+        }
+
+        // 크레바스 체크 (점프하지 않고 지나가면 추락)
+        let nearCrevasse = false;
+        for (const c of crevasses) {
+          if (game.z < c.z + 95 && game.z > c.z - 15) {
+            nearCrevasse = true;
+          }
+          if (Math.abs(game.z - c.z) < c.halfL && game.y < 0.8) {
+            showResult(false, '크레바스에 빠졌습니다! 점프대에서 크게 도약하세요.');
+            break;
+          }
+        }
+
+        // 구간 알림 배지 업데이트
+        const zoneBanner = document.getElementById('hud-zone-banner');
+        if (nearCrevasse) {
+          zoneBanner.classList.remove('hidden');
+          zoneBanner.classList.add('flex');
+        } else {
+          zoneBanner.classList.add('hidden');
+          zoneBanner.classList.remove('flex');
+        }
+
+        // 장애물 충돌 체크
+        if (game.y < 1.8) {
+          for (const o of obstacles) {
+            const dx = game.x - o.x;
+            const dz = game.z - o.z;
+            if (dx * dx + dz * dz < o.radius * o.radius) {
+              game.speed = Math.max(14, game.speed * 0.45);
+              game.vx = (dx >= 0 ? 1 : -1) * 14;
+              showToast('장애물 충돌! 속도가 줄었습니다.');
+              o.z = 9999; // 중복 충돌 방지
+            }
+          }
+        }
+
+        // 완주 체크
+        if (game.z <= -COURSE_LENGTH) {
+          game.score += 1000;
+          showResult(true, '결승선을 통과했습니다! 최고의 알파인 라이더!');
+        }
+
+        // AI 라이벌 업데이트
+        let rank = 1;
+        rivals.forEach((r) => {
+          r.z -= r.baseSpeed * dt;
+          r.x = Math.sin(now * 0.001 + r.phase) * (SLOPE_HALF_WIDTH * 0.55);
+          r.mesh.position.set(r.x, 0, r.z);
+          if (r.z < game.z) rank++;
+        });
+
+        // HUD 업데이트
+        document.getElementById('hud-rank').textContent = `${rank}위`;
+        document.getElementById('hud-speed').textContent = Math.round(game.speed * 2.5);
+        document.getElementById('hud-score').textContent = Math.floor(game.score).toLocaleString();
+        const prog = Math.min(100, Math.max(0, (-game.z / COURSE_LENGTH) * 100));
+        document.getElementById('hud-progress').style.width = `${prog}%`;
+
+        // 공중 트릭 실시간 배지 업데이트
+        if (game.isAirborne) {
+          const bSpin = document.getElementById('badge-spin');
+          const bFlip = document.getElementById('badge-flip');
+          const bGrab = document.getElementById('badge-grab');
+
+          if (game.spinTotal > 20) {
+            bSpin.classList.remove('hidden');
+            bSpin.textContent = `↻ 회전 ${Math.round(game.spinTotal)}°`;
+          }
+          if (game.flipTotal > 20) {
+            bFlip.classList.remove('hidden');
+            bFlip.textContent = `🔄 플립 ${Math.round((game.flipTotal / 360) * 100)}%`;
+          }
+          if (game.grabTime > 0.05) {
+            bGrab.classList.remove('hidden');
+            bGrab.textContent = `✋ 그랩 ${game.grabTime.toFixed(1)}초`;
+          }
+        }
+      }
+
+      // 플레이어 3D 포즈 반영
+      playerGroup.position.set(game.x, game.y, game.z);
+      if (game.isAirborne) {
+        skierBody.rotation.y = game.currentSpin;
+        skierBody.rotation.x = game.currentFlip;
+        skierBody.rotation.z = -inputState.steer * 0.35;
+        skierBody.scale.y = inputState.grab ? 0.72 : 1.0; // 그랩 시 몸을 웅크림
+      } else {
+        skierBody.rotation.y += (-inputState.steer * 0.35 - skierBody.rotation.y) * 0.18;
+        skierBody.rotation.z += (-inputState.steer * 0.45 - skierBody.rotation.z) * 0.18;
+        skierBody.rotation.x += (inputState.pitch * 0.25 - skierBody.rotation.x) * 0.18;
+        skierBody.scale.y += (1.0 - skierBody.scale.y) * 0.2;
+      }
+
+      // 카메라 추적
+      camera.position.x += (game.x * 0.75 - camera.position.x) * 0.12;
+      camera.position.y += (game.y + 5.8 - camera.position.y) * 0.12;
+      camera.position.z = game.z + 11.5;
+      camera.lookAt(game.x * 0.5, game.y + 1.5, game.z - 18);
+
+      // 눈 파티클 추적
+      snowParticles.position.set(game.x, 0, game.z - 25);
+      const posArr = snowParticles.geometry.attributes.position.array;
+      for (let i = 1; i < posArr.length; i += 3) {
+        posArr[i] -= 10 * dt;
+        if (posArr[i] < 0) posArr[i] = 42;
+      }
+      snowParticles.geometry.attributes.position.needsUpdate = true;
+
+      renderer.render(scene, camera);
+    }
+
+    // =========================================================================
+    // 3. 스마트폰 모션 컨트롤러 로직 (PeerJS + 자이로/가속도 + 터치 폴백)
+    // =========================================================================
+    let ctrlPeer = null;
+    let ctrlConn = null;
+    let sensorEnabled = false;
+    let useTouchFallback = false;
+
+    const ctrlState = {
+      rawGamma: 0,
+      rawBeta: 0,
+      zeroGamma: 0,
+      zeroBeta: 35, // 기본 손에 쥔 각도
+      steer: 0,
+      pitch: 0,
+      grab: false,
+      jumpQueued: false,
+      lastJumpTime: 0
+    };
+
+    function applyDeadzone(val, dz = 0.08) {
+      if (Math.abs(val) < dz) return 0;
+      return Math.sign(val) * ((Math.abs(val) - dz) / (1 - dz));
+    }
+
+    function connectControllerToRoom(roomId) {
+      const cleanId = (roomId || '').trim().toUpperCase();
+      if (!cleanId) return;
+
+      const dot = document.getElementById('ctrl-conn-dot');
+      const status = document.getElementById('ctrl-conn-status');
+      status.textContent = `${cleanId} 연결 중...`;
+      dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+
+      if (ctrlPeer) {
+        try { ctrlPeer.destroy(); } catch (e) {}
+      }
+
+      try {
+        ctrlPeer = new Peer();
+        ctrlPeer.on('open', () => {
+          ctrlConn = ctrlPeer.connect(cleanId, { reliable: false });
+          ctrlConn.on('open', () => {
+            status.textContent = `${cleanId} 연결됨`;
+            dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+            if (navigator.vibrate) navigator.vibrate([40, 40, 60]);
+            showToast('PC 게임과 연결되었습니다!');
+          });
+          ctrlConn.on('close', () => {
+            status.textContent = '연결 끊김';
+            dot.className = 'w-2 h-2 rounded-full bg-rose-500';
+          });
+          ctrlConn.on('error', () => {
+            status.textContent = '연결 오류';
+            dot.className = 'w-2 h-2 rounded-full bg-rose-500';
+          });
+        });
+        ctrlPeer.on('error', () => {
+          status.textContent = '방을 찾을 수 없음';
+          dot.className = 'w-2 h-2 rounded-full bg-rose-500';
+        });
+      } catch (e) {
+        status.textContent = 'PeerJS 오류';
+      }
+    }
+
+    async function activateSensors() {
+      // 화면 꺼짐 방지 (Wake Lock)
+      if ('wakeLock' in navigator) {
+        try { await navigator.wakeLock.request('screen'); } catch (e) {}
+      }
+
+      // iOS 13+ 권한 요청
+      try {
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+          const perm = await DeviceOrientationEvent.requestPermission();
+          if (perm !== 'granted') {
+            showToast('자이로 센서 권한이 거부되어 터치 모드로 전환합니다.');
+            startTouchFallbackMode();
+            return;
+          }
+        }
+        if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+          await DeviceMotionEvent.requestPermission();
+        }
+      } catch (e) {
+        // 권한 API 미지원 기기는 바로 리스너 등록
+      }
+
+      sensorEnabled = true;
+      useTouchFallback = false;
+      document.getElementById('ctrl-start-card').classList.add('hidden');
+      document.getElementById('ctrl-active-ui').classList.remove('hidden');
+      document.getElementById('ctrl-mode-badge').textContent = '자이로 센서 활성';
+
+      window.addEventListener('deviceorientation', (e) => {
+        if (useTouchFallback) return;
+        const g = e.gamma || 0; // 좌우 기울기 (-90 ~ 90)
+        const b = e.beta || 0;  // 앞뒤 기울기 (-180 ~ 180)
+        ctrlState.rawGamma = g;
+        ctrlState.rawBeta = b;
+
+        const normSteer = Math.max(-1, Math.min(1, (g - ctrlState.zeroGamma) / 32));
+        const normPitch = Math.max(-1, Math.min(1, (ctrlState.zeroBeta - b) / 28));
+
+        // Low-pass filter (스무딩) + 데드존
+        ctrlState.steer = ctrlState.steer * 0.72 + applyDeadzone(normSteer, 0.08) * 0.28;
+        ctrlState.pitch = ctrlState.pitch * 0.72 + applyDeadzone(normPitch, 0.1) * 0.28;
+      });
+
+      window.addEventListener('devicemotion', (e) => {
+        if (useTouchFallback) return;
+        const acc = e.acceleration || e.accelerationIncludingGravity;
+        if (!acc) return;
+        const upForce = Math.abs(acc.y || 0) + Math.abs(acc.z || 0);
+        const now = Date.now();
+        // 폰을 위로 빠르게 탁 들어올리면 점프
+        if (upForce > 19 && now - ctrlState.lastJumpTime > 650) {
+          ctrlState.jumpQueued = true;
+          ctrlState.lastJumpTime = now;
+          if (navigator.vibrate) navigator.vibrate(45);
+        }
+      });
+
+      // 현재 각도를 초기 영점으로
+      setTimeout(() => {
+        ctrlState.zeroGamma = ctrlState.rawGamma;
+        ctrlState.zeroBeta = ctrlState.rawBeta || 35;
+      }, 300);
+
+      connectControllerToRoom(document.getElementById('ctrl-room-input').value);
+    }
+
+    function startTouchFallbackMode() {
+      useTouchFallback = true;
+      sensorEnabled = true;
+      document.getElementById('ctrl-start-card').classList.add('hidden');
+      document.getElementById('ctrl-active-ui').classList.remove('hidden');
+      document.getElementById('ctrl-mode-badge').textContent = '터치/드래그 조이스틱';
+      connectControllerToRoom(document.getElementById('ctrl-room-input').value);
+    }
+
+    function initControllerUI() {
+      const roomInput = document.getElementById('ctrl-room-input');
+      roomInput.value = paramRoom || currentRoomId;
+
+      document.getElementById('btn-enable-sensors').addEventListener('click', activateSensors);
+      document.getElementById('btn-use-touch-fallback').addEventListener('click', startTouchFallbackMode);
+      document.getElementById('btn-ctrl-reconnect').addEventListener('click', () => {
+        connectControllerToRoom(roomInput.value);
+      });
+
+      // 영점 재설정
+      document.getElementById('btn-calibrate').addEventListener('click', () => {
+        ctrlState.zeroGamma = ctrlState.rawGamma;
+        ctrlState.zeroBeta = ctrlState.rawBeta;
+        if (navigator.vibrate) navigator.vibrate(30);
+        showToast('현재 각도로 영점이 재설정되었습니다!');
+      });
+
+      // 재시작 전송
+      document.getElementById('btn-ctrl-restart').addEventListener('click', () => {
+        if (ctrlConn && ctrlConn.open) {
+          ctrlConn.send({ restart: true });
+        } else {
+          resetGame();
+        }
+        if (navigator.vibrate) navigator.vibrate(40);
+        showToast('게임 재시작 신호를 보냈습니다!');
+      });
+
+      // 하단 점프 버튼
+      const btnJump = document.getElementById('btn-ctrl-jump');
+      const triggerJump = (e) => {
+        e.preventDefault();
+        ctrlState.jumpQueued = true;
+        if (navigator.vibrate) navigator.vibrate(35);
+      };
+      btnJump.addEventListener('touchstart', triggerJump, { passive: false });
+      btnJump.addEventListener('mousedown', triggerJump);
+
+      // 하단 그랩 버튼 (꾹 누르기)
+      const btnGrab = document.getElementById('btn-ctrl-grab');
+      const startGrab = (e) => {
+        e.preventDefault();
+        ctrlState.grab = true;
+        if (navigator.vibrate) navigator.vibrate(20);
+      };
+      const endGrab = (e) => {
+        e.preventDefault();
+        ctrlState.grab = false;
+      };
+      btnGrab.addEventListener('touchstart', startGrab, { passive: false });
+      btnGrab.addEventListener('touchend', endGrab, { passive: false });
+      btnGrab.addEventListener('mousedown', startGrab);
+      window.addEventListener('mouseup', () => { ctrlState.grab = false; });
+
+      // 터치/드래그 가상 패드 (폴백 모드용)
+      const pad = document.getElementById('touch-pad-area');
+      let dragging = false;
+      const updatePad = (clientX, clientY) => {
+        const rect = pad.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const maxR = rect.width / 2 - 14;
+        ctrlState.steer = Math.max(-1, Math.min(1, (clientX - cx) / maxR));
+        ctrlState.pitch = Math.max(-1, Math.min(1, -(clientY - cy) / maxR));
+      };
+      pad.addEventListener('pointerdown', (e) => {
+        if (!useTouchFallback) return;
+        dragging = true;
+        updatePad(e.clientX, e.clientY);
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!dragging || !useTouchFallback) return;
+        updatePad(e.clientX, e.clientY);
+      });
+      window.addEventListener('pointerup', () => {
+        if (!dragging) return;
+        dragging = false;
+        ctrlState.steer = 0;
+        ctrlState.pitch = 0;
+      });
+
+      // 초당 약 33회(30ms) 간격으로 PC로 경량 JSON 전송 및 UI 업데이트
+      setInterval(() => {
+        if (!sensorEnabled) return;
+
+        // 시각화 업데이트
+        const boardVis = document.getElementById('ctrl-board-visual');
+        const dot = document.getElementById('ctrl-dot');
+        boardVis.style.transform = `rotate(${ctrlState.steer * 45}deg) translateY(${-ctrlState.pitch * 18}px)`;
+        dot.style.transform = `translate(${ctrlState.steer * 85}px, ${-ctrlState.pitch * 85}px)`;
+
+        document.getElementById('ctrl-val-steer').textContent = ctrlState.steer.toFixed(2);
+        document.getElementById('ctrl-val-pitch').textContent = ctrlState.pitch.toFixed(2);
+
+        const payload = {
+          steer: Number(ctrlState.steer.toFixed(3)),
+          pitch: Number(ctrlState.pitch.toFixed(3)),
+          jump: ctrlState.jumpQueued,
+          grab: ctrlState.grab
+        };
+        ctrlState.jumpQueued = false;
+
+        if (ctrlConn && ctrlConn.open) {
+          ctrlConn.send(payload);
+        }
+      }, 30);
+    }
+
+    // =========================================================================
+    // 4. 앱 초기화 및 모드 전환
+    // =========================================================================
+    window.onload = function () {
+      initControllerUI();
+
+      if (isControllerMode) {
+        document.getElementById('controller-view').classList.remove('hidden');
+      } else {
+        document.getElementById('pc-view').classList.remove('hidden');
+        initThreeGame();
+        initPCHost();
+        requestAnimationFrame(animateGame);
+      }
+
+      // PC 화면 <-> 스마트폰 컨트롤러 미리보기 전환 버튼
+      document.getElementById('btn-preview-controller').addEventListener('click', () => {
+        document.getElementById('pc-view').classList.add('hidden');
+        document.getElementById('controller-view').classList.remove('hidden');
+        document.getElementById('btn-back-pc').classList.remove('hidden');
+      });
+
+      document.getElementById('btn-back-pc').addEventListener('click', () => {
+        document.getElementById('controller-view').classList.add('hidden');
+        document.getElementById('pc-view').classList.remove('hidden');
+      });
+
+      document.getElementById('btn-restart-pc').addEventListener('click', resetGame);
+    };
+  </script>
+</body>
+</html>
